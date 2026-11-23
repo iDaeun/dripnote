@@ -46,6 +46,13 @@ const round1 = n => Math.round(n * 10) / 10;
 const total = stages => (stages || []).reduce((sum, s) => sum + num(s.water), 0);
 const totalSec = stages => (stages || []).reduce((sum, s) => sum + num(s.sec), 0);
 const fmtTime = sec => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+const fmtShort = sec => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+const parseTime = v => {
+  const t = String(v).trim();
+  const m = t.match(/^(\d+)[:.](\d{1,2})$/);
+  if (m) return +m[1] * 60 + +m[2];
+  return /^\d+$/.test(t) ? +t : null;
+};
 const fmtCum = (water, sec) => `${fmtTime(sec)} / ${round1(water)}g`;
 const ratioText = (beanG, water) => (beanG > 0 && water > 0 ? `1:${round1(water / beanG)}` : '-');
 const byId = list => Object.fromEntries(list.map(x => [x.id, x]));
@@ -143,6 +150,8 @@ function bar(title, { back = '', right = '' } = {}) {
   return `<header class="bar"><a class="icon-btn" href="${back}" aria-label="뒤로">${ICON.back}</a><h1>${title}</h1><div class="bar-right">${right}</div></header>`;
 }
 
+const beanPhotoIds = bean => bean.photoIds || (bean.photoId ? [bean.photoId] : []);
+
 const thumbHtml = url => (url ? `<img class="thumb" src="${url}" alt="">` : `<div class="thumb ph">${ICON.bean}</div>`);
 
 function starsHtml(rating) {
@@ -180,7 +189,8 @@ function stagesTable(stages) {
 }
 
 const recipeMemoLine = r => (r.memo ? `<div class="sub memo-line">${esc(r.memo)}</div>` : '');
-const recipeSummary = r => `${num(r.beanG)}g · ${round1(total(r.stages))}g · ${ratioText(num(r.beanG), total(r.stages))} · ${r.stages.length}차${totalSec(r.stages) ? ` · ${fmtTime(totalSec(r.stages))}` : ''}`;
+const tempText = t => (t ? `${t}°C` : '');
+const recipeSummary = r => `${num(r.beanG)}g · ${round1(total(r.stages))}g · ${ratioText(num(r.beanG), total(r.stages))} · ${r.stages.length}차${totalSec(r.stages) ? ` · ${fmtTime(totalSec(r.stages))}` : ''}${r.temp ? ` · ${tempText(r.temp)}` : ''}`;
 
 function notFound(back) {
   return { html: `${bar('찾을 수 없어요', { back })}<main class="page"><p class="empty">삭제됐거나 없는 항목이에요.</p></main>` };
@@ -227,6 +237,7 @@ function newRecipe() {
     ],
     links: [],
     favorite: false,
+    cumulative: true,
     createdAt: t,
     updatedAt: t,
   };
@@ -302,7 +313,7 @@ async function loadPhotos(ids) {
 }
 
 // photos는 화면에 보이는 사진, removed는 지운 기존 사진. 저장은 savePhotos가 한다.
-function bindPhotoEditor(photos, removed) {
+function bindPhotoEditor(photos, removed, maxSide = 1600) {
   const renderPhotos = () => {
     $('#photos').innerHTML = photos.map((p, i) => `<div class="ph-item">
       <img src="${p.url}" alt="">
@@ -337,7 +348,7 @@ function bindPhotoEditor(photos, removed) {
     if (files.length) $('#photos').insertAdjacentHTML('beforeend', '<span class="sub">사진 처리 중…</span>');
     for (const f of files) {
       try {
-        const blob = await resizeImage(f);
+        const blob = await resizeImage(f, maxSide);
         photos.push({ id: uid(), blob, url: objUrl(blob), isNew: true });
       } catch (ex) {
         err.textContent = ex.message;
@@ -442,6 +453,7 @@ async function viewBrewForm({ name, id, q }) {
       recipeId: recipe?.id || '',
       recipeName: recipe?.name || '',
       beanG: num(recipe?.beanG),
+      temp: recipe?.temp || '',
       stages: (recipe?.stages || []).map(s => ({ water: num(s.water), sec: num(s.sec), memo: s.memo || '', label: s.label || '' })),
       dripper: recent?.dripper || '',
       rating: 0,
@@ -470,7 +482,7 @@ async function viewBrewForm({ name, id, q }) {
       <div id="beanCard"></div>
       <label class="field inline"><span>원두</span><select id="bean"><option value="">선택 안 함</option>${selectable.map(x => `<option value="${x.id}" ${x.id === b.beanId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <div class="box">
-        <div class="row"><span class="label">레시피</span><span>${esc(b.recipeName || '레시피 없음')} · ${num(b.beanG)}g ${ratioText(num(b.beanG), total(b.stages))}</span></div>
+        <div class="row"><span class="label">레시피</span><span>${esc(b.recipeName || '레시피 없음')} · ${num(b.beanG)}g ${ratioText(num(b.beanG), total(b.stages))}${b.temp ? ` · ${tempText(b.temp)}` : ''}</span></div>
         ${b.stages.length ? `<details><summary>차수 보기</summary>${stagesTable(b.stages)}</details>` : ''}
       </div>
       <label class="field"><span>드리퍼</span><input id="dripper" value="${esc(b.dripper)}" placeholder="V60, 칼리타 웨이브"></label>
@@ -531,6 +543,7 @@ async function viewBrew({ id }) {
         <div class="row"><span class="label">레시피</span>${recipe ? `<a href="#/recipe/${recipe.id}">${esc(b.recipeName)}</a>` : `<span>${esc(b.recipeName || '레시피 없음')}</span>`}</div>
         ${b.stages.length ? stagesTable(b.stages) : ''}
         <div class="row total-row"><span>원두 ${num(b.beanG)} g · 총 ${round1(water)} g${totalSec(b.stages) ? ` · ${fmtTime(totalSec(b.stages))}` : ''}</span><strong>${ratioText(num(b.beanG), water)}</strong></div>
+        ${b.temp ? `<div class="row"><span class="label">물 온도</span><span>${esc(tempText(b.temp))}</span></div>` : ''}
         ${b.dripper ? `<div class="row"><span class="label">드리퍼</span><span>${esc(b.dripper)}</span></div>` : ''}
       </div>
       <div class="rating-view">${starsHtml(b.rating || 0)}<span class="rating-num">${b.rating ? b.rating.toFixed(1) : '별점 없음'}</span></div>
@@ -560,6 +573,7 @@ async function viewBrew({ id }) {
           const r = newRecipe();
           r.name = b.recipeName || '다시 내리기 레시피';
           r.beanG = num(b.beanG);
+          r.temp = b.temp || '';
           r.stages = b.stages.map(s => ({ ...s }));
           await db.put('recipes', r);
           recipeId = r.id;
@@ -637,11 +651,18 @@ async function viewRecipe({ id, q }) {
       <label class="field"><span>메모</span><textarea id="rMemo" rows="2" placeholder="분쇄도, 물 온도, 이 레시피의 특징">${esc(r.memo || '')}</textarea></label>
       <label class="field inline"><span>원두</span><select id="bean"><option value="">선택 안 함</option>${beans.map(b => `<option value="${b.id}" ${b.id === session.beanId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}<option value="__new">+ 원두 등록</option></select></label>
       <div class="row-field"><span class="label">원두량</span><span class="unit-input"><input id="beanG" inputmode="decimal" value="${num(r.beanG) || ''}" aria-label="원두량"><em>g</em></span></div>
+      <div class="row-field"><span class="label">물 온도</span><span class="unit-input temp"><input id="temp" value="${esc(r.temp || '')}" placeholder="90-93" aria-label="물 온도"><em>°C</em></span></div>
       <div class="row-field"><span class="label">비율</span><div class="pills" id="ratios">${RATIOS.map(x => `<button class="pill" data-r="${x}">1:${x}</button>`).join('')}</div></div>
-      <div class="stage-head"><span>차수</span><span>초</span><span>물(g)</span><span>누적</span><span></span></div>
-      <div id="stages"></div>
-      <button class="add-row" id="addStage">+ 차수 추가</button>
-      <div class="total" id="total"></div>
+      <div class="stage-bar"><h2 class="sec-title">차수</h2><div class="stage-btns"><button class="pill" id="convert" hidden>정리</button><button class="pill" id="viewToggle"></button></div></div>
+      <div class="edit-only">
+        <p class="sub convert-hint" id="convertHint" hidden>이 레시피는 차수마다 붓는 양·시간으로 적혀 있어요. <b>정리</b>를 누르면 '몇 초부터 몇 g까지' 누적 방식으로 바꿔요. 숫자는 그대로예요.</p>
+        <div class="stage-head" id="stageHead"></div>
+        <div id="stages"></div>
+        <button class="add-row" id="addStage">+ 차수 추가</button>
+        <div class="row-field" id="finishRow" hidden><span class="label">끝</span><span class="unit-input time"><input id="finish" inputmode="decimal" placeholder="2:30" aria-label="끝나는 시간"></span><span class="sub">시간은 1:20 또는 1.20처럼 써요</span></div>
+        <div class="total" id="total"></div>
+      </div>
+      <div class="sheet" id="sheet" hidden></div>
       <p class="hint">차수를 누르면 현재 차수로 표시돼요. 같은 차수를 다시 누르면 꺼져요.</p>
       <details class="calc">
         <summary>비율 계산기</summary>
@@ -705,27 +726,71 @@ async function viewRecipe({ id, q }) {
         $$('.stage', stagesEl).forEach((el, i) => {
           cum += num(r.stages[i].water);
           cumSec += num(r.stages[i].sec);
-          $('.st-cum', el).textContent = fmtCum(cum, cumSec);
+          $('.st-cum', el).textContent = r.cumulative ? `+${round1(num(r.stages[i].water))}g` : fmtCum(cum, cumSec);
         });
         updateTotals();
       };
+      // 누적 방식은 화면에서만 다르다. 저장은 늘 차수별 물량·시간이라 기록, 비율 맞추기가 그대로 동작한다.
+      const startsOf = () => { let t = 0; return r.stages.map(s => { const v = t; t += num(s.sec); return v; }); };
+      const targetsOf = () => { let c = 0; return r.stages.map(s => (c += num(s.water))); };
+      const setStarts = (starts, finish) => r.stages.forEach((s, i) => {
+        s.sec = Math.max(0, (i + 1 < starts.length ? starts[i + 1] : finish) - starts[i]);
+      });
+      const setTargets = targets => r.stages.forEach((s, i) => {
+        s.water = round1(Math.max(0, targets[i] - (i ? targets[i - 1] : 0)));
+      });
       const applyActive = () => {
-        $$('.stage', stagesEl).forEach((el, i) => {
+        $$('.stage, .sh-row[data-i]').forEach(el => {
+          const i = +el.dataset.i;
           el.classList.toggle('active', i === active);
           el.classList.toggle('done', active >= 0 && i < active);
         });
       };
+      // 바리스타식 정리: 각 차수는 '누적 물량까지, 몇 초부터' 붓는지로 적고 마지막에 끝나는 시간을 적는다.
+      const renderSheet = () => {
+        let cum = 0, start = 0;
+        const rows = r.stages.map((s, i) => {
+          cum += num(s.water);
+          const row = `<div class="sh-row" data-i="${i}"><strong>${round1(cum)}g</strong><span class="sh-time">${fmtShort(start)}${i ? '~' : ''}</span><span class="sh-note">${esc([s.label, s.memo].filter(Boolean).join(' · '))}</span></div>`;
+          start += num(s.sec);
+          return row;
+        }).join('');
+        $('#sheet').innerHTML = `<div class="sh-head">${round1(num(r.beanG))}g : ${round1(cum)}g<span>${[tempText(r.temp), ratioText(num(r.beanG), cum)].filter(Boolean).join(' · ')}</span></div>${rows}${start ? `<div class="sh-row finish"><strong>${fmtShort(start)}</strong><span class="sh-time">finish</span></div>` : ''}`;
+        applyActive();
+      };
+      let sheetMode = !isNew;
+      const applyMode = () => {
+        $('.edit-only').hidden = sheetMode;
+        $('#sheet').hidden = !sheetMode;
+        $('#viewToggle').textContent = sheetMode ? '편집' : '완료';
+        $('#viewToggle').classList.toggle('on', !sheetMode);
+        $('#convert').hidden = sheetMode || !!r.cumulative;
+        $('#convertHint').hidden = !!r.cumulative;
+        if (sheetMode) renderSheet();
+        else renderStages();
+      };
       // 메모는 평소엔 글자로만 보여서 행 어디를 눌러도 하이라이트된다. 편집은 버튼으로만 연다.
       const memoLine = (s, i) => `${s.memo ? `<span class="st-memo-text">${esc(s.memo)}</span>` : ''}<button class="st-memo-btn" aria-label="${i + 1}차 메모 ${s.memo ? '수정' : '추가'}">${s.memo ? '수정' : '+ 메모'}</button>`;
       const renderStages = () => {
-        stagesEl.innerHTML = r.stages.map((s, i) => `<div class="stage" data-i="${i}">
+        const cumul = !!r.cumulative;
+        const starts = startsOf(), targets = targetsOf();
+        $('#stageHead').className = `stage-head${cumul ? ' cum' : ''}`;
+        $('#stageHead').innerHTML = cumul
+          ? '<span>차수</span><span>시작</span><span>누적(g)</span><span>붓는 양</span><span></span>'
+          : '<span>차수</span><span>초</span><span>물(g)</span><span>누적</span><span></span>';
+        stagesEl.innerHTML = r.stages.map((s, i) => `<div class="stage${cumul ? ' cum' : ''}" data-i="${i}">
           <div class="st-name">${i + 1}차${s.label ? ` <small>${esc(s.label)}</small>` : ''}</div>
-          <input class="st-sec" inputmode="numeric" value="${num(s.sec) || ''}" aria-label="${i + 1}차 시간(초)">
-          <input class="st-water" inputmode="decimal" value="${num(s.water) || ''}" aria-label="${i + 1}차 물량(g)">
+          ${cumul
+            ? `${i ? `<input class="st-start" inputmode="decimal" value="${fmtShort(starts[i])}" aria-label="${i + 1}차 시작 시간">` : '<span class="st-zero">0:00</span>'}
+          <input class="st-target" inputmode="decimal" value="${round1(targets[i]) || ''}" aria-label="${i + 1}차 누적 물량(g)">`
+            : `<input class="st-sec" inputmode="numeric" value="${num(s.sec) || ''}" aria-label="${i + 1}차 시간(초)">
+          <input class="st-water" inputmode="decimal" value="${num(s.water) || ''}" aria-label="${i + 1}차 물량(g)">`}
           <div class="st-cum"></div>
           <button class="st-del" aria-label="${i + 1}차 삭제">${ICON.x}</button>
           <div class="st-memo-line">${memoLine(s, i)}</div>
         </div>`).join('');
+        $('#finishRow').hidden = !cumul;
+        $('#finish').value = totalSec(r.stages) ? fmtShort(totalSec(r.stages)) : '';
         updateCums();
         applyActive();
       };
@@ -738,8 +803,8 @@ async function viewRecipe({ id, q }) {
           return `<div class="link-card"><a href="${esc(l.url)}" target="_blank" rel="noopener">${thumb}<span class="lk-text"><span class="lk-title">${esc(l.title || l.url)}</span><span class="sub">${esc(host(l.url))}${l.memo ? ` · ${esc(l.memo)}` : ''}</span></span></a><button class="st-del" data-li="${i}" aria-label="링크 삭제">${ICON.x}</button></div>`;
         }).join('') : '<p class="sub">참고한 영상이나 글이 있으면 추가해두세요.</p>';
       };
-      renderStages();
       renderLinks();
+      applyMode();
       savedEl.textContent = isNew ? '' : '저장됨';
 
       $('#name').addEventListener('input', e => {
@@ -763,12 +828,17 @@ async function viewRecipe({ id, q }) {
         }
         session.beanId = e.target.value;
       });
-      $('#beanG').addEventListener('input', e => { r.beanG = num(e.target.value); updateTotals(); changed(); });
+      $('#temp').addEventListener('input', e => {
+        r.temp = e.target.value.trim();
+        if (sheetMode) renderSheet();
+        changed();
+      });
+      $('#beanG').addEventListener('input', e => { r.beanG = num(e.target.value); updateTotals(); if (sheetMode) renderSheet(); changed(); });
       $('#ratios').addEventListener('click', e => {
         const btn = e.target.closest('[data-r]');
         if (!btn || !num(r.beanG)) return;
         rescaleTo(r, num(r.beanG) * +btn.dataset.r);
-        renderStages();
+        applyMode();
         changed();
       });
 
@@ -779,6 +849,36 @@ async function viewRecipe({ id, q }) {
         if (e.target.classList.contains('st-water')) { s.water = num(e.target.value); updateCums(); }
         if (e.target.classList.contains('st-sec')) { s.sec = num(e.target.value); updateCums(); }
         if (e.target.classList.contains('st-memo')) s.memo = e.target.value;
+        changed();
+      });
+      stagesEl.addEventListener('change', e => {
+        const row = e.target.closest('.stage');
+        if (!row) return;
+        const i = +row.dataset.i;
+        if (e.target.classList.contains('st-start')) {
+          const v = parseTime(e.target.value);
+          if (v !== null) {
+            const starts = startsOf();
+            starts[i] = v;
+            setStarts(starts, Math.max(totalSec(r.stages), v));
+          }
+        } else if (e.target.classList.contains('st-target')) {
+          const targets = targetsOf();
+          targets[i] = num(e.target.value);
+          setTargets(targets);
+        } else return;
+        renderStages();
+        changed();
+      });
+      $('#finish').addEventListener('change', e => {
+        const v = parseTime(e.target.value);
+        if (v !== null) setStarts(startsOf(), v);
+        renderStages();
+        changed();
+      });
+      $('#convert').addEventListener('click', () => {
+        r.cumulative = true;
+        applyMode();
         changed();
       });
       stagesEl.addEventListener('click', e => {
@@ -809,10 +909,21 @@ async function viewRecipe({ id, q }) {
         active = active === i ? -1 : i;
         applyActive();
       });
+      $('#viewToggle').addEventListener('click', () => {
+        sheetMode = !sheetMode;
+        applyMode();
+      });
+      $('#sheet').addEventListener('click', e => {
+        const row = e.target.closest('.sh-row[data-i]');
+        if (!row) return;
+        const i = +row.dataset.i;
+        active = active === i ? -1 : i;
+        applyActive();
+      });
       $('#addStage').addEventListener('click', () => {
         r.stages.push({ water: 0, sec: 0, memo: '', label: '' });
         renderStages();
-        $$('.st-sec', stagesEl).at(-1).focus();
+        $$(r.cumulative ? '.st-target' : '.st-sec', stagesEl).at(-1).focus();
         changed();
       });
 
@@ -830,7 +941,7 @@ async function viewRecipe({ id, q }) {
         r.beanG = beans;
         $('#beanG').value = beans;
         rescaleTo(r, water);
-        renderStages();
+        applyMode();
         changed();
       });
 
@@ -922,7 +1033,8 @@ async function viewBean({ id }) {
   if (!bean) return notFound('#/beans');
   const brews = (await db.all('brews')).filter(b => b.beanId === id).sort(byNewest);
   const usage = usageByBean(brews);
-  const thumb = bean.photoId ? await photoUrl(bean.photoId) : '';
+  const photos = (await Promise.all(beanPhotoIds(bean).map(photoUrl))).filter(Boolean);
+  const thumb = photos[0] || '';
   const days = roastDays(bean, today());
   const left = remaining(bean, usage);
   const best = brews.reduce((top, b) => (num(b.rating) > num(top?.rating) ? b : top), null);
@@ -936,6 +1048,7 @@ async function viewBean({ id }) {
     html: `${bar('원두 상세', { back: '#/beans', right: `<a class="icon-btn" href="#/bean-edit/${bean.id}" aria-label="수정">${ICON.edit}</a>` })}
     <main class="page">
       <div class="bean-head">${thumbHtml(thumb)}<div><div class="item-title big">${esc(bean.name)}</div>${meta ? `<div class="sub">${esc(meta)}</div>` : ''}</div></div>
+      ${photos.length > 1 ? `<div class="photos view">${photos.map(u => `<img src="${u}" alt="">`).join('')}</div>` : ''}
       ${bean.notes?.length ? `<div class="pills wrap">${bean.notes.map(n => flavorChip(n)).join('')}</div>` : ''}
       <div class="stats">
         <div class="box"><div class="label">로스팅 후</div><div class="stat">${days !== null ? `${days}일째` : '-'}</div></div>
@@ -947,6 +1060,7 @@ async function viewBean({ id }) {
       <button class="btn block" id="finish">${bean.finished ? '사용 중으로 되돌리기' : '다 썼어요 (소진 처리)'}</button>
     </main>`,
     bind() {
+      $$('.photos.view img, .bean-head .thumb').forEach(img => img.addEventListener('click', () => img.src && showPhoto(img.src)));
       $('#finish').addEventListener('click', async () => {
         bean.finished = !bean.finished;
         bean.updatedAt = nowIso();
@@ -965,14 +1079,14 @@ async function viewBeanEdit({ id, q }) {
   const returnTo = q.get('return') || '';
   const back = returnTo || (isNew ? '#/beans' : `#/bean/${bean.id}`);
   const roasteries = [...new Set(all.map(b => b.roastery).filter(Boolean))];
-  let photo = bean.photoId ? { id: bean.photoId, url: await photoUrl(bean.photoId), isNew: false } : null;
-  const oldPhotoId = bean.photoId || '';
+  const photos = await loadPhotos(beanPhotoIds(bean));
+  const removed = [];
   const opt = (list, value) => `<option value="">선택 안 함</option>${list.map(x => `<option ${x === value ? 'selected' : ''}>${x}</option>`).join('')}`;
 
   return {
     html: `${bar(isNew ? '원두 등록' : '원두 수정', { back, right: '<button class="text-btn" id="save">저장</button>' })}
     <main class="page form">
-      <div class="field"><span>사진</span><div class="photos" id="photo"></div><input type="file" id="file" accept="image/*" hidden></div>
+      ${photoField()}
       <label class="field"><span>원두 이름 *</span><input id="name" value="${esc(bean.name)}" placeholder="에티오피아 예가체프 코케"></label>
       <label class="field"><span>로스터리</span><input id="roastery" list="roasteries" value="${esc(bean.roastery)}"><datalist id="roasteries">${roasteries.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
       <label class="field"><span>산지</span><input id="origin" value="${esc(bean.origin)}" placeholder="에티오피아 / 예가체프"></label>
@@ -987,33 +1101,10 @@ async function viewBeanEdit({ id, q }) {
         <label class="field"><span>구매 용량 (g)</span><input id="purchasedG" inputmode="decimal" value="${num(bean.purchasedG) || ''}" placeholder="200"></label>
         <label class="field"><span>가격 (원)</span><input id="price" inputmode="numeric" value="${num(bean.price) || ''}" placeholder="18000"></label>
       </div>
-      <p class="err" id="err" hidden></p>
       ${isNew ? '' : '<button class="btn danger-text block" id="del">원두 삭제</button>'}
     </main>`,
     bind() {
-      const renderPhoto = () => {
-        $('#photo').innerHTML = photo
-          ? `<div class="ph-item"><img src="${photo.url}" alt=""><button type="button" class="ph-del" id="phDel" aria-label="사진 삭제">${ICON.x}</button></div>`
-          : `<button type="button" class="ph-add" id="phAdd" aria-label="사진 추가">${ICON.camera}</button>`;
-      };
-      renderPhoto();
-      $('#photo').addEventListener('click', e => {
-        if (e.target.closest('#phAdd')) $('#file').click();
-        if (e.target.closest('#phDel')) { photo = null; renderPhoto(); }
-      });
-      $('#file').addEventListener('change', async e => {
-        const f = e.target.files[0];
-        e.target.value = '';
-        if (!f) return;
-        try {
-          const blob = await resizeImage(f, 1200);
-          photo = { id: uid(), blob, url: objUrl(blob), isNew: true };
-          renderPhoto();
-        } catch (ex) {
-          $('#err').textContent = ex.message;
-          $('#err').hidden = false;
-        }
-      });
+      bindPhotoEditor(photos, removed, 1200);
       $('#name').addEventListener('input', () => { $('#err').hidden = true; });
       $('#save').addEventListener('click', async e => {
         const name = $('#name').value.trim();
@@ -1037,16 +1128,15 @@ async function viewBeanEdit({ id, q }) {
           price: num($('#price').value),
           updatedAt: nowIso(),
         });
-        if (photo?.isNew) await db.put('photos', { id: photo.id, blob: photo.blob, owner: bean.id });
-        if (oldPhotoId && photo?.id !== oldPhotoId) await db.del('photos', oldPhotoId);
-        bean.photoId = photo?.id || '';
+        bean.photoIds = await savePhotos(photos, removed, bean.id);
+        bean.photoId = bean.photoIds[0] || '';
         await db.put('beans', bean);
         if (returnTo) location.replace(`${returnTo}${returnTo.includes('?') ? '&' : '?'}bean=${bean.id}`);
         else location.replace(`#/bean/${bean.id}`);
       });
       $('#del')?.addEventListener('click', async () => {
         if (!confirm('이 원두를 삭제할까요? 이 원두로 남긴 기록은 남지만 원두 정보는 사라져요.')) return;
-        if (oldPhotoId) await db.del('photos', oldPhotoId);
+        for (const pid of beanPhotoIds(bean)) await db.del('photos', pid);
         await db.del('beans', bean.id);
         location.replace('#/beans');
       });
@@ -1510,8 +1600,16 @@ async function render() {
   app.innerHTML = out.html;
   $$('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === (TAB_OF[name] || 'records')));
   out.bind?.();
+  $$('textarea').forEach(autoGrow);
   window.scrollTo(0, 0);
 }
+
+// 메모 칸은 쓴 만큼 늘어난다.
+function autoGrow(el) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + 2}px`;
+}
+document.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') autoGrow(e.target); });
 
 window.addEventListener('hashchange', render);
 render();
