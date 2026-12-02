@@ -591,7 +591,173 @@ async function viewBrew({ id }) {
   };
 }
 
+// ---------- JSON 파일로 넣기 (레시피·원두 목록이 같이 쓴다) ----------
+
+const jsonImportHtml = (what, sample, extra = '') => `<details class="calc json-import">
+  <summary>JSON 파일로 ${what} 넣기</summary>
+  <p class="sub">아래 모양의 .json 파일을 고르면 그대로 새 ${what}가 돼요. 여러 개는 [ ]로 묶으면 한 번에 들어가요. ${extra}</p>
+  <pre class="json-sample">${esc(sample)}</pre>
+  <div class="btn-row"><button class="btn" id="copySample">예시 복사</button><button class="btn primary" id="pickJson">파일 고르기</button></div>
+  <input type="file" id="jsonFile" accept="application/json,.json,text/plain" hidden>
+  <p class="err" id="jsonErr" hidden></p>
+</details>`;
+
+// 하나면 만든 것을 바로 열고, 여러 개면 목록을 다시 그린다.
+function bindJsonImport(sample, parse, store, hrefOf) {
+  $('#copySample').addEventListener('click', async e => {
+    try { await navigator.clipboard.writeText(sample); e.target.textContent = '복사했어요'; } catch { e.target.textContent = '복사 안 됨'; }
+  });
+  $('#pickJson').addEventListener('click', () => $('#jsonFile').click());
+  $('#jsonFile').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    $('#jsonErr').hidden = true;
+    try {
+      let data;
+      try { data = JSON.parse(await f.text()); } catch { throw new Error('JSON 문법이 맞지 않아요. 쉼표나 따옴표를 확인해주세요.'); }
+      const made = parse(data);
+      for (const x of made) await db.put(store, x);
+      if (made.length === 1) go(hrefOf(made[0]));
+      else render();
+    } catch (ex) {
+      $('#jsonErr').textContent = ex.message;
+      $('#jsonErr').hidden = false;
+    }
+  });
+}
+
+const jsonPick = (o, keys) => { for (const k of keys) if (o?.[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; };
+const jsonList = (data, key) => {
+  const list = Array.isArray(data) ? data : Array.isArray(data?.[key]) ? data[key] : Array.isArray(data?.stores?.[key]) ? data.stores[key] : [data];
+  if (!list.length || list.some(o => !o || typeof o !== 'object' || Array.isArray(o))) throw new Error('JSON 모양이 맞지 않아요. 예시처럼 { }로 적어주세요.');
+  return list;
+};
+
+const BEAN_JSON_SAMPLE = `{
+  "name": "에티오피아 예가체프 코케",
+  "roastery": "프릳츠",
+  "origin": "에티오피아 / 예가체프",
+  "variety": "에어룸",
+  "process": "워시드",
+  "roast": "라이트",
+  "notes": ["자스민", "레몬", "홍차"],
+  "roastDate": "2026-11-28",
+  "purchasedG": 200,
+  "price": 18000
+}`;
+
+// 가공·로스팅은 앱의 선택지에 맞춘다. 영어나 비슷한 말도 알아듣는다.
+const matchChoice = (v, choices, aliases) => {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  if (choices.includes(s)) return s;
+  const low = s.toLowerCase();
+  for (const [key, words] of Object.entries(aliases)) if (words.some(w => low.includes(w))) return key;
+  return choices.includes('기타') ? '기타' : '';
+};
+const PROCESS_ALIASES = { 워시드: ['워시드', 'wash', '수세'], 내추럴: ['내추럴', '내츄럴', 'natural', 'dry'], 허니: ['허니', 'honey', 'pulped'] };
+const ROAST_ALIASES = { 라이트: ['라이트', 'light', '약배전', '시나몬', 'cinnamon'], 미디엄: ['미디엄', 'medium', '중배전', '시티', 'city'], 다크: ['다크', 'dark', '강배전', '프렌치', 'french', '이탈리안'] };
+
+function toIsoDate(v) {
+  const m = String(v ?? '').trim().match(/^(\d{4})[-./ ]\s*(\d{1,2})[-./ ]\s*(\d{1,2})/);
+  return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+}
+
+function beansFromJson(data) {
+  return jsonList(data, 'beans').map((o, n) => {
+    const name = String(jsonPick(o, ['name', 'title', '이름', '원두']) ?? '').trim();
+    if (!name) throw new Error(`${n ? `${n + 1}번째 원두: ` : ''}name(원두 이름)이 없어요.`);
+    const rawNotes = jsonPick(o, ['notes', 'cupNotes', 'flavors', 'tastingNotes', '컵노트']) ?? [];
+    const notes = (Array.isArray(rawNotes) ? rawNotes : String(rawNotes).split(/[,，]/)).map(s => String(s).trim()).filter(Boolean);
+    const t = nowIso();
+    return {
+      id: uid(),
+      name,
+      roastery: String(jsonPick(o, ['roastery', 'roaster', 'brand', '로스터리']) ?? '').trim(),
+      origin: String(jsonPick(o, ['origin', 'country', 'region', '산지']) ?? '').trim(),
+      variety: String(jsonPick(o, ['variety', 'varietal', 'cultivar', '품종']) ?? '').trim(),
+      process: matchChoice(jsonPick(o, ['process', 'processing', '가공', '가공방식']), PROCESSES, PROCESS_ALIASES),
+      roast: matchChoice(jsonPick(o, ['roast', 'roastLevel', '로스팅', '로스팅정도']), ROASTS, ROAST_ALIASES),
+      notes,
+      roastDate: toIsoDate(jsonPick(o, ['roastDate', 'roastedOn', 'roasted', '로스팅날짜'])),
+      purchasedG: num(jsonPick(o, ['purchasedG', 'weight', 'grams', 'g', '용량', '구매용량'])),
+      price: num(String(jsonPick(o, ['price', '가격']) ?? '').replace(/[^\d.]/g, '')),
+      finished: false,
+      photoIds: [],
+      photoId: '',
+      createdAt: t,
+      updatedAt: t,
+    };
+  });
+}
+
 // ---------- 레시피 탭 ----------
+
+// JSON으로 레시피 넣기. 차수는 누적 방식(start·to)이나 차수별 방식(water·sec) 둘 다 받는다.
+const RECIPE_JSON_SAMPLE = `{
+  "name": "V60 4:6",
+  "beanG": 20,
+  "temp": "92",
+  "memo": "분쇄도 중간",
+  "stages": [
+    { "start": "0:00", "to": 50, "label": "뜸들이기" },
+    { "start": "0:45", "to": 120 },
+    { "start": "1:30", "to": 200 },
+    { "start": "2:10", "to": 300, "memo": "천천히" }
+  ],
+  "finish": "3:30"
+}`;
+
+function recipesFromJson(data) {
+  const pick = (o, keys) => { for (const k of keys) if (o?.[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; };
+  const secOf = v => (typeof v === 'number' ? v : parseTime(String(v).replace(/[초s]$/i, '')));
+  const list = Array.isArray(data) ? data : Array.isArray(data?.recipes) ? data.recipes : Array.isArray(data?.stores?.recipes) ? data.stores.recipes : [data];
+  if (!list.length || list.some(o => !o || typeof o !== 'object')) throw new Error('레시피 모양의 JSON이 아니에요.');
+  return list.map((o, n) => {
+    const where = list.length > 1 ? `${n + 1}번째 레시피: ` : '';
+    const raw = pick(o, ['stages', 'steps', 'pours', '차수']);
+    if (!Array.isArray(raw) || !raw.length) throw new Error(`${where}stages(차수) 목록이 없어요.`);
+    const targets = raw.map(s => pick(s, ['to', 'target', 'cumulative', 'total', '누적']));
+    const starts = raw.map(s => pick(s, ['start', 'time', 'at', '시작']));
+    const cumul = targets.some(v => v !== undefined);
+    const timed = starts.some(v => v !== undefined);
+    let prevTo = 0;
+    const stages = raw.map((s, i) => {
+      let water;
+      if (cumul) {
+        const to = num(targets[i]);
+        water = round1(Math.max(0, to - prevTo));
+        prevTo = Math.max(prevTo, to);
+      } else water = num(pick(s, ['water', 'amount', 'pour', 'g', '물']));
+      let sec = 0;
+      if (timed) {
+        const a = secOf(starts[i] ?? 0) ?? 0;
+        const nextRaw = i + 1 < raw.length ? starts[i + 1] : pick(o, ['finish', 'end', 'totalTime', '끝']);
+        const b = nextRaw === undefined ? null : secOf(nextRaw);
+        sec = b === null ? 0 : Math.max(0, b - a);
+      } else sec = secOf(pick(s, ['sec', 'seconds', 'duration', 'wait', '시간']) ?? 0) ?? 0;
+      return { water, sec, label: String(pick(s, ['label', 'name', 'title', '이름']) ?? ''), memo: String(pick(s, ['memo', 'note', '메모']) ?? '') };
+    });
+    if (!stages.some(s => s.water > 0)) throw new Error(`${where}차수에 물 양이 없어요.`);
+    const t = nowIso();
+    const links = (pick(o, ['links', '링크']) || []).map(l => (typeof l === 'string' ? { url: l } : l)).filter(l => l?.url)
+      .map(l => ({ id: uid(), url: String(l.url), title: String(l.title || ''), memo: String(l.memo || '') }));
+    return {
+      id: uid(),
+      name: String(pick(o, ['name', 'title', '이름']) || '가져온 레시피'),
+      beanG: num(pick(o, ['beanG', 'dose', 'coffee', 'bean', '원두량'])),
+      temp: String(pick(o, ['temp', 'temperature', 'waterTemp', '물온도']) ?? '').replace(/\s*°?C$/i, '').trim(),
+      memo: String(pick(o, ['memo', 'note', 'notes', 'description', '메모']) ?? ''),
+      stages,
+      links,
+      favorite: false,
+      cumulative: true,
+      createdAt: t,
+      updatedAt: t,
+    };
+  });
+}
 
 async function viewRecipes() {
   const recipes = (await db.all('recipes')).sort(byRecipe);
@@ -599,8 +765,10 @@ async function viewRecipes() {
   return {
     html: `${bar('레시피')}<main class="page">
       ${recipes.length ? `<div class="list">${list}</div>` : `<div class="empty-state"><p>내 레시피를 만들어보세요</p><p class="sub">원두량과 차수별 물량을 넣으면 누적 g을 계산해줘요.</p><a class="btn primary" href="#/recipe/new">새 레시피</a></div>`}
+      ${jsonImportHtml('레시피', RECIPE_JSON_SAMPLE, '차수는 누적 방식(start·to) 대신 차수별 방식(water·sec)으로 적어도 돼요.')}
     </main><a class="fab" href="#/recipe/new" aria-label="새 레시피">${ICON.plus}</a>`,
     bind() {
+      bindJsonImport(RECIPE_JSON_SAMPLE, recipesFromJson, 'recipes', r => `#/recipe/${r.id}`);
       // 복사본은 즐겨찾기를 빼고, 맨 위에 오도록 새로 만든 것으로 저장한다.
       $$('[data-copy]').forEach(btn => btn.addEventListener('click', async e => {
         e.preventDefault();
@@ -1013,8 +1181,10 @@ async function viewBeans() {
       ${beans.length ? `<div class="pills" id="filters"><button class="pill on" data-f="0">사용 중 ${activeCount}</button><button class="pill" data-f="1">소진 ${beans.length - activeCount}</button></div>
         <div class="list" id="list">${items.join('')}</div><p class="empty" id="none" hidden>여기에 해당하는 원두가 없어요.</p>`
       : `<div class="empty-state"><p>원두를 등록해보세요</p><p class="sub">한 번 등록하면 여러 기록에서 불러 쓸 수 있어요.</p><a class="btn primary" href="#/bean-edit/new">원두 등록</a></div>`}
+      ${jsonImportHtml('원두', BEAN_JSON_SAMPLE, '가공은 워시드·내추럴·허니·기타, 로스팅은 라이트·미디엄·다크 중에서 맞춰 넣어요.')}
     </main><a class="fab" href="#/bean-edit/new" aria-label="원두 등록">${ICON.plus}</a>`,
     bind() {
+      bindJsonImport(BEAN_JSON_SAMPLE, beansFromJson, 'beans', b => `#/bean/${b.id}`);
       if (!beans.length) return;
       const apply = f => {
         let shown = 0;
