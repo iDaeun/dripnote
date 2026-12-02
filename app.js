@@ -594,10 +594,12 @@ async function viewBrew({ id }) {
 // ---------- JSON 파일로 넣기 (레시피·원두 목록이 같이 쓴다) ----------
 
 const jsonImportHtml = (what, sample, extra = '') => `<details class="calc json-import">
-  <summary>JSON 파일로 ${what} 넣기</summary>
-  <p class="sub">아래 모양의 .json 파일을 고르면 그대로 새 ${what}가 돼요. 여러 개는 [ ]로 묶으면 한 번에 들어가요. ${extra}</p>
+  <summary>JSON으로 ${what} 넣기</summary>
+  <p class="sub">아래 모양의 JSON을 붙여넣거나 .json 파일을 고르면 그대로 새 ${what}가 돼요. 여러 개는 [ ]로 묶으면 한 번에 들어가요. ${extra}</p>
   <pre class="json-sample">${esc(sample)}</pre>
-  <div class="btn-row"><button class="btn" id="copySample">예시 복사</button><button class="btn primary" id="pickJson">파일 고르기</button></div>
+  <button class="btn block" id="copySample">예시 복사</button>
+  <textarea id="jsonText" class="json-text" rows="4" placeholder="여기에 JSON을 붙여넣어요" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+  <div class="btn-row"><button class="btn" id="pickJson">파일 고르기</button><button class="btn primary" id="pasteJson">붙여넣은 내용 넣기</button></div>
   <input type="file" id="jsonFile" accept="application/json,.json,text/plain" hidden>
   <p class="err" id="jsonErr" hidden></p>
 </details>`;
@@ -607,15 +609,16 @@ function bindJsonImport(sample, parse, store, hrefOf) {
   $('#copySample').addEventListener('click', async e => {
     try { await navigator.clipboard.writeText(sample); e.target.textContent = '복사했어요'; } catch { e.target.textContent = '복사 안 됨'; }
   });
-  $('#pickJson').addEventListener('click', () => $('#jsonFile').click());
-  $('#jsonFile').addEventListener('change', async e => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
+  // GPT 답에서 통째로 복사해도 되게 ```json 줄과 앞뒤 설명은 떼고 { } 또는 [ ] 부분만 읽는다.
+  const importText = async text => {
     $('#jsonErr').hidden = true;
     try {
+      let t = String(text).replace(/```(?:json)?/gi, '').replace(/[“”]/g, '"').trim();
+      const a = t.search(/[[{]/), b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
+      if (a < 0 || b < a) throw new Error(t ? 'JSON을 찾지 못했어요. { 로 시작하는 부분을 넣어주세요.' : '붙여넣은 내용이 없어요.');
+      t = t.slice(a, b + 1);
       let data;
-      try { data = JSON.parse(await f.text()); } catch { throw new Error('JSON 문법이 맞지 않아요. 쉼표나 따옴표를 확인해주세요.'); }
+      try { data = JSON.parse(t); } catch { throw new Error('JSON 문법이 맞지 않아요. 쉼표나 따옴표를 확인해주세요.'); }
       const made = parse(data);
       for (const x of made) await db.put(store, x);
       if (made.length === 1) go(hrefOf(made[0]));
@@ -624,6 +627,13 @@ function bindJsonImport(sample, parse, store, hrefOf) {
       $('#jsonErr').textContent = ex.message;
       $('#jsonErr').hidden = false;
     }
+  };
+  $('#pasteJson').addEventListener('click', () => importText($('#jsonText').value));
+  $('#pickJson').addEventListener('click', () => $('#jsonFile').click());
+  $('#jsonFile').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) importText(await f.text());
   });
 }
 
