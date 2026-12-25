@@ -372,13 +372,14 @@ async function viewRecords() {
   const beanMap = byId(beans);
   brews.sort(byNewest);
   const brewCounts = {};
-  for (const b of brews) if (b.beanId) brewCounts[b.beanId] = (brewCounts[b.beanId] || 0) + 1;
+  const beanKey = b => (beanMap[b.beanId] ? b.beanId : NO_BEAN);
+  for (const b of brews) brewCounts[beanKey(b)] = (brewCounts[beanKey(b)] || 0) + 1;
   if (session.recordBean && !brewCounts[session.recordBean]) session.recordBean = '';
   const items = await Promise.all(brews.map(async b => {
     const bean = beanMap[b.beanId];
     const thumb = b.photoIds?.[0] ? await photoUrl(b.photoIds[0]) : '';
     const search = [bean?.name, bean?.roastery, b.recipeName, b.memo, ...(b.tags || []), ...(b.flavors || [])].join(' ').toLowerCase();
-    return `<a class="item" href="#/brew/${b.id}" data-bean="${esc(b.beanId || '')}" data-search="${esc(search)}" data-fav="${b.favorite ? 1 : 0}" data-rating="${b.rating || 0}">
+    return `<a class="item" href="#/brew/${b.id}" data-bean="${esc(beanKey(b))}" data-search="${esc(search)}" data-fav="${b.favorite ? 1 : 0}" data-rating="${b.rating || 0}">
       ${thumbHtml(thumb)}
       <div class="item-main">
         <div class="item-title">${esc(bean?.name || '원두 미지정')}${b.favorite ? `<span class="fav">${ICON.starFill}</span>` : ''}</div>
@@ -711,11 +712,14 @@ function beansFromJson(data) {
 
 // ---------- 원두 필터 (레시피·기록 목록이 같이 쓴다) ----------
 
+const NO_BEAN = '__none';
+
+// counts[NO_BEAN]은 원두가 없는(또는 지운 원두를 가리키는) 항목 수다.
 function beanFilterHtml(allBeans, counts, totalCount) {
   const list = allBeans.filter(b => counts[b.id])
     .sort((a, b) => (a.finished ? 1 : 0) - (b.finished ? 1 : 0) || counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'ko'));
   if (!list.length) return '';
-  return `<label class="bean-filter"><span>원두</span><select id="beanFilter" aria-label="원두로 거르기"><option value="">전체 (${totalCount})</option>${list.map(b => `<option value="${b.id}">${esc(b.name)}${b.finished ? ' · 소진' : ''} (${counts[b.id]})</option>`).join('')}</select></label>`;
+  return `<label class="bean-filter"><span>원두</span><select id="beanFilter" aria-label="원두로 거르기"><option value="">전체 (${totalCount})</option>${list.map(b => `<option value="${b.id}">${esc(b.name)}${b.finished ? ' · 소진' : ''} (${counts[b.id]})</option>`).join('')}${counts[NO_BEAN] ? `<option value="${NO_BEAN}">원두 없음 (${counts[NO_BEAN]})</option>` : ''}</select></label>`;
 }
 
 // 고른 원두를 key 자리에 기억해 두고, 다시 그릴 때 onChange로 알린다.
@@ -807,7 +811,12 @@ async function viewRecipes() {
   for (const r of recipes) beansOf[r.id] = new Set(r.beanId ? [r.beanId] : []);
   for (const b of brews) if (b.recipeId && b.beanId && beansOf[b.recipeId]) beansOf[b.recipeId].add(b.beanId);
   const counts = {};
-  for (const set of Object.values(beansOf)) for (const id of set) counts[id] = (counts[id] || 0) + 1;
+  const beanIds = new Set(allBeans.map(b => b.id));
+  for (const [rid, set] of Object.entries(beansOf)) {
+    for (const id of [...set]) if (!beanIds.has(id)) set.delete(id);
+    if (!set.size) set.add(NO_BEAN);
+    for (const id of set) counts[id] = (counts[id] || 0) + 1;
+  }
   if (session.recipeBean && !counts[session.recipeBean]) session.recipeBean = '';
   const list = recipes.map(r => `<a class="item" href="#/recipe/${r.id}" data-beans="${[...beansOf[r.id]].join(' ')}"><div class="item-main"><div class="item-title">${esc(r.name)}${r.favorite ? `<span class="fav">${ICON.starFill}</span>` : ''}</div><div class="sub">${recipeSummary(r)}${r.links?.length ? ` · 링크 ${r.links.length}` : ''}</div>${recipeMemoLine(r)}</div><button type="button" class="icon-btn copy-btn" data-copy="${r.id}" aria-label="레시피 복사">${ICON.copy}</button>${ICON.chev}</a>`).join('');
   return {
