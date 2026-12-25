@@ -715,7 +715,7 @@ function beanFilterHtml(allBeans, counts, totalCount) {
   const list = allBeans.filter(b => counts[b.id])
     .sort((a, b) => (a.finished ? 1 : 0) - (b.finished ? 1 : 0) || counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'ko'));
   if (!list.length) return '';
-  return `<div class="pills bean-filter" id="beanFilter"><button class="pill" data-b="">원두 전체 ${totalCount}</button>${list.map(b => `<button class="pill" data-b="${b.id}">${esc(b.name)} ${counts[b.id]}</button>`).join('')}</div>`;
+  return `<label class="bean-filter"><span>원두</span><select id="beanFilter" aria-label="원두로 거르기"><option value="">전체 (${totalCount})</option>${list.map(b => `<option value="${b.id}">${esc(b.name)}${b.finished ? ' · 소진' : ''} (${counts[b.id]})</option>`).join('')}</select></label>`;
 }
 
 // 고른 원두를 key 자리에 기억해 두고, 다시 그릴 때 onChange로 알린다.
@@ -724,12 +724,12 @@ function bindBeanFilter(key, onChange) {
   if (!el) return;
   const pick = id => {
     session[key] = id;
-    $$('.pill', el).forEach(p => p.classList.toggle('on', p.dataset.b === id));
+    el.value = id;
+    el.classList.toggle('on', !!id);
     onChange(id);
   };
   pick(session[key]);
-  $('.pill.on', el)?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  el.addEventListener('click', e => { const p = e.target.closest('[data-b]'); if (p) pick(p.dataset.b); });
+  el.addEventListener('change', () => pick(el.value));
 }
 
 // ---------- 레시피 탭 ----------

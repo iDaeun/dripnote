@@ -329,3 +329,9 @@ details summary { cursor: pointer; color: var(--accent); font-size: 14px; paddin
 .json-import .err { margin: 10px 0 0; }
 .json-import > .btn.block { margin-bottom: 10px; }
 .json-text { width: 100%; margin-bottom: 10px; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+
+/* 원두 필터 */
+.bean-filter { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
+.bean-filter span { flex: none; }
+.bean-filter select { flex: 1; min-width: 0; }
+.bean-filter select.on { border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
